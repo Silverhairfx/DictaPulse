@@ -213,22 +213,33 @@ bool Controller::ensureModelLoaded()
         setError(tr("Model '%1' not installed.").arg(id));
         return false;
     }
-    if (m_engine->isLoaded() && m_engine->loadedModelPath() == path) return true;
-
-    setState("loading-model", tr("Loading model…"));
     const bool useGpu = m_settings->backendMode() != "cpu";
-    bool ok = false;
-    QMetaObject::invokeMethod(
-        m_engine,
-        [this, path, useGpu]() { return m_engine->loadModel(path, useGpu); },
-        Qt::BlockingQueuedConnection,
-        &ok);
-    if (!ok) {
-        setError(tr("Failed to load model: %1").arg(path));
-        return false;
-    }
-    setState("idle", tr("Ready"));
+    const QString key = path + (useGpu ? QStringLiteral("|gpu") : QStringLiteral("|cpu"));
+    if (key == m_loadedKey) return true;   // loaded, or already loading
+
+    m_loadedKey = key;
+    // Load on the worker thread. The transcription that follows is queued on the
+    // same thread, so it always runs after the load; recording starts at once.
+    QMetaObject::invokeMethod(m_engine, [this, path, useGpu, key]() {
+        const bool ok = m_engine->loadModel(path, useGpu);
+        QMetaObject::invokeMethod(this, [this, key, ok]() { onModelLoadDone(key, ok); }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
     return true;
+}
+
+void Controller::onModelLoadDone(const QString& key, bool ok)
+{
+    if (ok || key != m_loadedKey) return;
+    m_loadedKey.clear();   // try again next time
+    if (m_ops.busy()) {
+        const auto op = m_ops.current();
+        m_dictationActive = false;
+        m_capture->stop();
+        (void)m_capture->takeFloatSamples(-1, false, 1.0);
+        m_ops.finish(op);
+        emit overlayRequested(false);
+        setError(tr("Failed to load the speech model."));
+    }
 }
 
 void Controller::onDictationShortcut()
@@ -272,17 +283,18 @@ void Controller::toggleDictation()
 
 void Controller::startDictation()
 {
-    if (m_dictationActive) return;
+    if (m_ops.busy()) return;   // the previous dictation is still being finalized
     clearError();
     if (!ensureModelLoaded()) return;
 
+    m_ops.begin();
     m_dictationActive = true;
     // Capture focus context now, while the target window still holds focus -
     // per-app rules and usage stats both key off the app-id, which our overlay
     // must not perturb later.
     m_dictationApp = m_platform ? m_platform->activeWindowId() : QString();
     // Remember the exact window too, so insertion can refuse to type elsewhere.
-    if (m_platform) m_platform->captureTarget();
+    m_target = m_platform ? m_platform->captureTarget() : QVariant();
     m_capture->setDevicePreference(m_settings->inputDevice(),
                                    parsePreferredPatterns(m_settings->preferredMicrophones()));
     m_effectiveOutputMode = resolveOutputMode();
@@ -300,7 +312,7 @@ void Controller::stopDictation()
 
 void Controller::pushToTalkPressed()
 {
-    if (m_dictationActive) return;
+    if (m_ops.busy()) return;
     m_pttHeld = true;
     m_pttTimer.start();
     startDictation();
@@ -323,14 +335,24 @@ void Controller::pushToTalkReleased()
 void Controller::cancelDictation()
 {
     m_pttHeld = false;
-    if (!m_dictationActive) {
+    if (!m_ops.busy()) {
         emit overlayRequested(false);
         return;
     }
+    const bool wasRecording = m_dictationActive;
+    // Whatever is still in flight (transcription, cleanup) now belongs to a dead
+    // operation and will be dropped when it completes.
+    m_ops.cancel();
     m_dictationActive = false;
-    m_capture->stop();
-    // Discard buffered samples - gain doesn't matter for a throwaway.
-    (void)m_capture->takeFloatSamples(-1, false, 1.0);
+    if (m_cleanup) {
+        disconnect(m_cleanup, nullptr, this, nullptr);
+        m_cleanup->abort();
+    }
+    if (wasRecording) {
+        m_capture->stop();
+        // Discard buffered samples - gain doesn't matter for a throwaway.
+        (void)m_capture->takeFloatSamples(-1, false, 1.0);
+    }
     setState("idle", tr("Cancelled"));
     emit overlayRequested(false);
 }
@@ -349,6 +371,7 @@ void Controller::onCaptureLevel(double rms)
 void Controller::onCaptureError(const QString& message)
 {
     m_dictationActive = false;
+    m_ops.cancel();
     emit overlayRequested(false);
     setError(message);
 }
@@ -363,12 +386,15 @@ void Controller::onSilenceDetected()
 void Controller::onCaptureStopped()
 {
     if (!m_dictationActive) return;
+    m_dictationActive = false;
     setState("processing", tr("Transcribing…"));
     runTranscription();
 }
 
 void Controller::runTranscription()
 {
+    const OperationTracker::Id op = m_ops.current();
+    const QVariant target = m_target;
     const double peakRms = m_capture->peakRms();
     auto samples = m_capture->takeFloatSamples(200,
                                                m_settings->autoGainEnabled(),
@@ -399,20 +425,22 @@ void Controller::runTranscription()
                  durationSec, peakRms, m_settings->vadThreshold(), translate);
     std::fflush(stderr);
 
-    QMetaObject::invokeMethod(m_engine, [this, samples = std::move(samples), lang, autoDetect, threads, mode, fallback, opts, peakRms, durationSec, translate, candidateLangs, dictPrompt]() mutable {
+    QMetaObject::invokeMethod(m_engine, [this, op, target, samples = std::move(samples), lang, autoDetect, threads, mode, fallback, opts, peakRms, durationSec, translate, candidateLangs, dictPrompt]() mutable {
         WhisperEngine::Result r = m_engine->transcribe(samples, lang, autoDetect, threads, translate, candidateLangs, dictPrompt);
         std::fprintf(stderr,
                      "[DictaPulse] whisper ok=%d lang='%s' text='%s'\n",
                      r.ok, qUtf8Printable(r.detectedLanguage), qUtf8Printable(r.text));
         std::fflush(stderr);
-        QMetaObject::invokeMethod(this, [this, r, mode, fallback, opts, peakRms, durationSec, autoDetect]() {
-            m_dictationActive = false;
+        QMetaObject::invokeMethod(this, [this, op, target, r, mode, fallback, opts, peakRms, durationSec, autoDetect]() {
+            // A cancelled or superseded dictation never gets to insert anything.
+            if (!m_ops.isCurrent(op)) return;
             emit overlayRequested(false);
             if (r.ok && !r.detectedLanguage.isEmpty() && m_detectedLanguage != r.detectedLanguage) {
                 m_detectedLanguage = r.detectedLanguage;
                 emit detectedLanguageChanged();
             }
             if (!r.ok) {
+                m_ops.finish(op);
                 setError(r.error.isEmpty() ? tr("Transcription failed") : r.error);
                 return;
             }
@@ -444,6 +472,7 @@ void Controller::runTranscription()
                                 tr("Captured audio (peak %1) but Whisper produced no text. Speak for ≥2s, or try the Base/Small model.")
                                     .arg(peakRms, 0, 'f', 3));
                 }
+                m_ops.finish(op);
                 return;
             }
 
@@ -474,24 +503,27 @@ void Controller::runTranscription()
 
                 // One request in flight at a time; clear any prior handlers.
                 disconnect(m_cleanup, nullptr, this, nullptr);
+                m_cleanup->abort();
                 connect(m_cleanup, &CleanupService::cleaned, this,
-                        [this, mode, fallback, opts](const QString& text) {
+                        [this, op, target, mode, fallback, opts](const QString& text) {
                             disconnect(m_cleanup, nullptr, this, nullptr);
+                            if (!m_ops.isCurrent(op)) return;
                             QString out = text;
                             if (opts.trailingSpace && !out.endsWith(QLatin1Char(' ')))
                                 out.append(QLatin1Char(' '));
-                            finalizeInjection(out, mode, fallback);
+                            finalizeInjection(op, target, out, mode, fallback);
                         });
                 connect(m_cleanup, &CleanupService::failed, this,
-                        [this, raw, cleanupLang, mode, fallback, opts](const QString& err) {
+                        [this, op, target, raw, cleanupLang, mode, fallback, opts](const QString& err) {
                             disconnect(m_cleanup, nullptr, this, nullptr);
+                            if (!m_ops.isCurrent(op)) return;
                             std::fprintf(stderr,
                                          "[DictaPulse] cleanup failed: %s - falling back to rules\n",
                                          qUtf8Printable(err));
                             std::fflush(stderr);
                             emit notify(tr("DictaPulse"),
                                         tr("Cleanup failed (%1) - inserted lightly-cleaned text").arg(err));
-                            finalizeInjection(m_text->process(raw, cleanupLang, opts), mode, fallback);
+                            finalizeInjection(op, target, m_text->process(raw, cleanupLang, opts), mode, fallback);
                         });
                 m_cleanup->process(raw, cleanupLang, cfg);
                 return;
@@ -505,13 +537,15 @@ void Controller::runTranscription()
             } else { // "rules" (default) or anything unrecognized
                 out = m_text->process(raw, cleanupLang, opts);
             }
-            finalizeInjection(out, mode, fallback);
+            finalizeInjection(op, target, out, mode, fallback);
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
 
-void Controller::finalizeInjection(const QString& text, const QString& mode, bool fallback)
+void Controller::finalizeInjection(OperationTracker::Id op, const QVariant& target,
+                                   const QString& text, const QString& mode, bool fallback)
 {
+    if (!m_ops.isCurrent(op)) return;
     m_lastTranscript = text;
     emit lastTranscriptChanged();
 
@@ -523,7 +557,7 @@ void Controller::finalizeInjection(const QString& text, const QString& mode, boo
     }
 
     m_platform->setPressEnterAfterInsert(m_settings->pressEnterAfterInsert());
-    const auto inj = m_platform->injectText(text, mode, fallback);
+    const auto inj = m_platform->injectText(text, mode, fallback, target);
     const char* injStr = inj == PlatformAdapter::InjectResult::Inserted ? "Inserted"
                        : inj == PlatformAdapter::InjectResult::ClipboardOnly ? "ClipboardOnly"
                        : inj == PlatformAdapter::InjectResult::FocusChanged ? "FocusChanged"
@@ -551,6 +585,7 @@ void Controller::finalizeInjection(const QString& text, const QString& mode, boo
         emit notify(tr("DictaPulse"), tr("Could not insert text - copied to clipboard"));
         break;
     }
+    m_ops.finish(op);   // only now may the next dictation start
     setState("idle", detail);
 }
 

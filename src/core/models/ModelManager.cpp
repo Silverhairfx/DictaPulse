@@ -37,6 +37,7 @@ QHash<int, QByteArray> ModelManager::roleNames() const
         { DownloadingRole, "downloading" },
         { ProgressRole, "progress" },
         { LocalPathRole, "localPath" },
+        { DeletableRole, "deletable" },
     };
 }
 
@@ -67,6 +68,7 @@ QVariant ModelManager::data(const QModelIndex& index, int role) const
         }
         return 0.0;
     case LocalPathRole: return local;
+    case DeletableRole: return QFileInfo::exists(local) && ModelCatalog::isManaged(m);
     }
     return {};
 }
@@ -211,6 +213,10 @@ bool ModelManager::remove(const QString& id)
 {
     const QString p = localPathFor(id);
     if (p.isEmpty() || !QFile::exists(p)) return false;
+    // Only files DictaPulse downloaded itself. A model referenced from another
+    // directory (extraDirs) belongs to whoever put it there.
+    const auto* info = ModelCatalog::find(id);
+    if (!info || !ModelCatalog::isManaged(*info)) return false;
     const bool ok = QFile::remove(p);
     if (ok) emitRowChanged(id);
     return ok;

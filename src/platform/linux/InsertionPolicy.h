@@ -40,6 +40,12 @@ struct Decision {
     bool pressEnter = false;
 };
 
+/// Two window descriptions are the same client only if address, process id,
+/// process start time and class all match and every one of them is known. An
+/// address alone can be reused after a window closes, so anything that cannot be
+/// revalidated is treated as a different window (fail closed).
+bool sameIdentity(const HyprWindow& a, const HyprWindow& b);
+
 /// Terminal emulators take ctrl+shift+v for paste, everything else ctrl+v.
 bool isTerminalClass(const QString& windowClass);
 /// Additional window classes to treat as terminals (user setting, lowercase

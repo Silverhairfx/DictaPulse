@@ -27,7 +27,17 @@ public:
     /// Commands the running instance understands.
     static bool isKnownCommand(const QString& command);
 
-    /// Start listening. Returns false if another live instance owns the socket.
+    /// Instance ownership. The lock is a QLockFile (the kernel-visible pid of the
+    /// holder decides whether it is stale), so two simultaneous starts cannot both
+    /// win and a slow or busy instance is never mistaken for a dead one.
+    /// Returns true if this process now owns the instance.
+    static bool acquireInstanceLock();
+    static bool holdsInstanceLock();
+    static void releaseInstanceLock();
+
+    /// Start listening. Requires the instance lock. Only the lock holder ever
+    /// removes a leftover socket file; a client that merely failed to get an
+    /// answer never does.
     bool listen();
 
     /// Provider for the reply to "status" (e.g. the current state name).

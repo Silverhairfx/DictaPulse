@@ -35,6 +35,9 @@ public:
 
     void process(const QString& text, const QString& language, const Config& cfg);
 
+    /// Drops any request in flight: its reply will never produce cleaned()/failed().
+    void abort();
+
 signals:
     void cleaned(const QString& text);
     void failed(const QString& error);

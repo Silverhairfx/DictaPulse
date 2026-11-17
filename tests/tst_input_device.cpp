@@ -47,12 +47,26 @@ private slots:
     {
         QCOMPARE(pickInputDevice(sample(), QStringLiteral("gone"), parsePreferredPatterns("by-cm3")), 1);
     }
-    void monitorsAreNeverPreferred()
+    void monitorsAreNeverAutoSelected()
     {
+        // Preferred-pattern phase.
         QCOMPARE(pickInputDevice(sample(), QString(), parsePreferredPatterns("ryzen hd audio controller")), 0);
+        // Only a monitor exists: there is no microphone, so no device.
         QVector<InputCandidate> onlyMonitor = { sample().at(3) };
-        // A monitor is skipped by pattern matching; with no default it falls back to index 0.
-        QCOMPARE(pickInputDevice(onlyMonitor, QString(), parsePreferredPatterns("ryzen")), 0);
+        QCOMPARE(pickInputDevice(onlyMonitor, QString(), parsePreferredPatterns("ryzen")), -1);
+        QCOMPARE(pickInputDevice(onlyMonitor, QString(), {}), -1);
+        // The system default is a monitor: skip it and take a real input.
+        QVector<InputCandidate> monitorDefault = sample();
+        monitorDefault[0].isDefault = false;
+        monitorDefault[3].isDefault = true;
+        QCOMPARE(pickInputDevice(monitorDefault, QString(), {}), 0);
+        // No default at all: first real input, never a leading monitor.
+        QVector<InputCandidate> noDefault = { sample().at(3), sample().at(2) };
+        QCOMPARE(pickInputDevice(noDefault, QString(), {}), 1);
+    }
+    void explicitIdMayChooseAMonitor()
+    {
+        QCOMPARE(pickInputDevice(sample(), QStringLiteral("alsa_output.pci-0000_0e_00.6.iec958-stereo.monitor"), {}), 3);
     }
     void emptyList()
     {

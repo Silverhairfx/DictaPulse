@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Tymour Kadry / ETK Technologies <https://etk-tech.com>
 #include "ModelCatalog.h"
 
+#include "PathPolicy.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -61,6 +63,11 @@ QString ModelCatalog::downloadDir()
         + QStringLiteral("/models");
     QDir().mkpath(path);
     return path;
+}
+
+bool ModelCatalog::isManaged(const ModelInfo& info)
+{
+    return isInsideDirectory(localPath(info), downloadDir());
 }
 
 QStringList ModelCatalog::extraDirs()

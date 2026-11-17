@@ -20,6 +20,16 @@ CleanupService::CleanupService(QObject* parent)
 {
 }
 
+void CleanupService::abort()
+{
+    const auto replies = m_net->findChildren<QNetworkReply*>();
+    for (QNetworkReply* r : replies) {
+        r->disconnect(this);
+        r->abort();
+        r->deleteLater();
+    }
+}
+
 QString CleanupService::buildSystemPrompt(const Config& cfg, const QString& language) const
 {
     QString sys = cfg.systemPrompt.trimmed();

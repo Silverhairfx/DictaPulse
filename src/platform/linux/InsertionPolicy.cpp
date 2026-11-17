@@ -53,6 +53,13 @@ void setExtraTerminalClasses(const QStringList& classes)
     extraTerminalClasses() = cleaned;
 }
 
+bool sameIdentity(const HyprWindow& a, const HyprWindow& b)
+{
+    if (!a.valid() || !b.valid()) return false;
+    if (a.pid <= 0 || b.pid <= 0 || a.startTime == 0 || b.startTime == 0) return false;
+    return a.address == b.address && a.pid == b.pid && a.startTime == b.startTime && a.cls == b.cls;
+}
+
 bool isTerminalClass(const QString& windowClass)
 {
     const QString c = windowClass.trimmed().toLower();
@@ -98,7 +105,7 @@ Decision decide(const Inputs& in)
     // window the user did not dictate into. Keep the text on the clipboard.
     // An unknown target (nothing was focused, or the query failed) is treated the
     // same way: without proof of the destination, nothing is typed.
-    if (!in.target.valid() || !in.current.valid() || in.current.address != in.target.address) {
+    if (!sameIdentity(in.target, in.current)) {
         d.route = Route::Clipboard;
         d.focusChanged = true;
         return d;

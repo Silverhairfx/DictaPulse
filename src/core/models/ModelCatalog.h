@@ -33,6 +33,10 @@ public:
     /// used in place instead of being downloaded again.
     static QStringList extraDirs();
     static QString localPath(const ModelInfo& info);
+    /// True if the model file lives in DictaPulse's own download directory, i.e. a
+    /// file DictaPulse downloaded and may delete. Models found through extraDirs
+    /// are only referenced and are never deleted.
+    static bool isManaged(const ModelInfo& info);
 };
 
 } // namespace dictapulse

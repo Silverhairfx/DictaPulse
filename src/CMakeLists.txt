@@ -73,14 +73,29 @@ add_library(dictapulse_logic STATIC
     platform/linux/InsertionPolicy.cpp
     platform/linux/ControlChannel.h
     platform/linux/ControlChannel.cpp
+    platform/linux/FocusGuard.h
+    platform/linux/FocusGuard.cpp
+    platform/linux/ClipboardRestore.h
+    platform/linux/ClipboardRestore.cpp
+    core/OperationTracker.h
+    core/OperationTracker.cpp
+    core/models/PathPolicy.h
+    core/models/PathPolicy.cpp
     core/audio/InputDeviceSelector.h
     core/audio/InputDeviceSelector.cpp
+    core/audio/WavReader.h
+    core/audio/WavReader.cpp
 )
+if(DICTAPULSE_ENABLE_TEST_HOOKS)
+    target_compile_definitions(dictapulse_logic PUBLIC DICTAPULSE_TEST_HOOKS)
+endif()
 target_link_libraries(dictapulse_logic PUBLIC Qt6::Core Qt6::Network)
 target_include_directories(dictapulse_logic PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/linux
     ${CMAKE_CURRENT_SOURCE_DIR}/core/audio
+    ${CMAKE_CURRENT_SOURCE_DIR}/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/models
 )
 
 qt_add_executable(dictapulse

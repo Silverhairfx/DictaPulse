@@ -68,7 +68,9 @@ private slots:
     void onSilenceTick();
 
 private:
+#ifdef DICTAPULSE_TEST_HOOKS
     bool startFromFile(const QString& path);
+#endif
     QAudioSource* m_source = nullptr;
     QString m_explicitDevice;
     QStringList m_preferredPatterns;

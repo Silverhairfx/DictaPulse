@@ -10,6 +10,9 @@ dictapulse_add_test(tst_insertion)
 dictapulse_add_test(tst_hyprland_ipc)
 dictapulse_add_test(tst_input_device)
 dictapulse_add_test(tst_control_channel)
+dictapulse_add_test(tst_wav_reader)
+dictapulse_add_test(tst_focus_guard)
+dictapulse_add_test(tst_path_policy)
 
 # Live insertion probe for scripts that run inside a disposable compositor.
 # Not registered with ctest: it needs a running Wayland session.

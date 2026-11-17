@@ -4,6 +4,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QVariant>
 
 namespace dictapulse {
 
@@ -33,9 +34,13 @@ public:
     /// Inject text into the focused window/application.
     /// `mode`: "insert", "clipboard", "copy-paste"
     /// `clipboardFallback`: if insert mode fails, also copy to clipboard.
+    /// `target` is whatever captureTarget() returned when this dictation started,
+    /// so text always goes to the window that was focused then, never to a later
+    /// capture.
     virtual InjectResult injectText(const QString& text,
                                     const QString& mode,
-                                    bool clipboardFallback)
+                                    bool clipboardFallback,
+                                    const QVariant& target)
         = 0;
 
     virtual void showTrayMessage(const QString& title, const QString& body) = 0;
@@ -47,7 +52,7 @@ public:
 
     /// Remember which window currently has focus. Called when dictation starts so
     /// that insertion can refuse to type into a different window later.
-    virtual void captureTarget() {}
+    virtual QVariant captureTarget() { return {}; }
 
     /// Opt-in: press Enter once after inserting text. Default off.
     virtual void setPressEnterAfterInsert(bool) {}

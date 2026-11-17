@@ -103,8 +103,14 @@ ScrollView {
                                 variant: "secondary"
                                 onClicked: appSettings.activeModel = modelId
                             }
+                            Label {
+                                visible: installed && !deletable
+                                text: qsTr("Referenced, read-only")
+                                color: Theme.textDim
+                                font.pixelSize: 11
+                            }
                             ClayButton {
-                                visible: installed
+                                visible: installed && deletable
                                 text: qsTr("Delete")
                                 variant: "destructive"
                                 onClicked: {

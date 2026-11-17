@@ -30,6 +30,7 @@ public:
         DownloadingRole,
         ProgressRole,
         LocalPathRole,
+        DeletableRole,   // downloaded by DictaPulse (false: referenced from another directory, read-only)
     };
 
     explicit ModelManager(QObject* parent = nullptr);

@@ -40,6 +40,51 @@ private slots:
         static QTemporaryDir runtime(shortTempTemplate());
         QVERIFY(runtime.isValid());
         qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+        QVERIFY(ControlChannel::acquireInstanceLock());
+    }
+    void cleanupTestCase() { ControlChannel::releaseInstanceLock(); }
+
+    void listenRequiresTheInstanceLock()
+    {
+        ControlChannel::releaseInstanceLock();
+        ControlChannel ch;
+        QVERIFY(!ch.listen());
+        QVERIFY(ControlChannel::acquireInstanceLock());
+    }
+
+    void instanceLockIsExclusive()
+    {
+        // A second owner (another process in real life) cannot take the lock.
+        bool second = true;
+        QThread* t = QThread::create([&]() {
+            QLockFile other(QFileInfo(ControlChannel::socketPath()).absolutePath() + "/instance.lock");
+            other.setStaleLockTime(0);
+            second = other.tryLock(0);
+        });
+        t->start();
+        while (!t->isFinished()) QTest::qWait(5);
+        t->deleteLater();
+        QVERIFY(!second);
+    }
+
+    void busyOwnerIsNeverRobbed()
+    {
+        // The owner is "busy" (its event loop is not running), so a client times out.
+        // That must not cost the owner its socket.
+        ControlChannel owner;
+        QVERIFY(owner.listen());
+        const QString sock = ControlChannel::socketPath();
+        bool answered = true;
+        QThread* t = QThread::create([&]() { answered = ControlChannel::send(QStringLiteral("show"), nullptr, 150); });
+        t->start();
+        t->wait();   // the owner's loop is blocked in wait(): no reply possible in time
+        t->deleteLater();
+        QVERIFY(!answered);
+        QVERIFY(QFileInfo::exists(sock));
+        // And the owner still works once it is responsive again.
+        QSignalSpy show(&owner, &ControlChannel::showRequested);
+        QVERIFY(sendAsync("show"));
+        QTRY_VERIFY(show.count() >= 1);   // the command that timed out for the client is still delivered
     }
 
     void commandsAreRecognised()
@@ -95,30 +140,15 @@ private slots:
         QCOMPARE(toggle.count(), 0);
     }
 
-    void secondInstanceCannotListen()
+    void staleSocketFileIsReplacedByTheOwner()
     {
-        ControlChannel first;
-        QVERIFY(first.listen());
-        // listen() pings the socket, which needs the first channel's event loop.
-        bool secondListened = true;
-        QThread* t = QThread::create([&]() {
-            ControlChannel second;
-            secondListened = second.listen();
-        });
-        t->start();
-        while (!t->isFinished()) QTest::qWait(5);
-        t->deleteLater();
-        QVERIFY(!secondListened);
-    }
-
-    void staleSocketIsReplaced()
-    {
-        {
-            ControlChannel gone;
-            QVERIFY(gone.listen());
-        } // destroyed: the socket file may remain, nobody answers
+        const QString sock = ControlChannel::socketPath();
+        QFile f(sock);
+        QVERIFY(f.open(QIODevice::WriteOnly)); // a leftover that nobody serves
+        f.close();
         ControlChannel fresh;
         QVERIFY(fresh.listen());
+        QVERIFY(sendAsync("ping"));
     }
 };
 

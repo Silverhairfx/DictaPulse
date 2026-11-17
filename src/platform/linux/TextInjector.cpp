@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Tymour Kadry / ETK Technologies <https://etk-tech.com>
 #include "TextInjector.h"
 
+#include "ClipboardRestore.h"
+#include "FocusGuard.h"
 #include "InsertionPolicy.h"
 
 #include <QClipboard>
@@ -172,14 +174,10 @@ TextInjector::Result TextInjector::injectHyprland(const QString& text, const QSt
     in.pressEnterAfter = target.pressEnter;
     const Decision d = decide(in);
 
-    auto sameWindow = [&target]() {
-        const HyprWindow now = HyprlandIpc::activeWindow();
-        return now.valid() && now.address == target.window.address;
-    };
-
     std::fprintf(stderr,
-                 "[DictaPulse] hyprland target=%s class='%s' now=%s class='%s' route=%d focusChanged=%d\n",
+                 "[DictaPulse] hyprland target=%s class='%s' pid=%lld now=%s class='%s' route=%d focusChanged=%d\n",
                  qUtf8Printable(target.window.address), qUtf8Printable(target.window.cls),
+                 static_cast<long long>(target.window.pid),
                  qUtf8Printable(in.current.address), qUtf8Printable(in.current.cls),
                  static_cast<int>(d.route), d.focusChanged);
     std::fflush(stderr);
@@ -189,28 +187,67 @@ TextInjector::Result TextInjector::injectHyprland(const QString& text, const QSt
         return d.focusChanged ? Result::FocusChanged : Result::ClipboardOnly;
     }
 
+    // Keystrokes from a virtual keyboard go to whichever window has focus when
+    // they arrive; there is no way to address them to one window. The strongest
+    // available mitigation: watch the compositor's event stream for the whole
+    // insertion, type small pieces, and before every piece (and before Enter)
+    // re-validate the window identity and drain the events. Any doubt aborts.
+    // Residual risk: focus can still change in the few milliseconds between the
+    // last check and one piece reaching the compositor.
+    FocusWatcher watcher;
+    const bool watching = watcher.start();
+    auto stillTarget = [&]() {
+        if (!watching) return false;
+        const HyprWindow now = HyprlandIpc::activeWindow();
+        if (!sameIdentity(target.window, now)) return false;
+        return !watcher.moved(target.window.address);
+    };
+    // Events from before the subscription are covered by the identity check.
+    auto abortToClipboard = [&]() {
+        copyToClipboard(d.text);
+        std::fprintf(stderr, "[DictaPulse] focus moved during insertion: aborted, text copied\n");
+        std::fflush(stderr);
+        return Result::FocusChanged;
+    };
+
     bool ok = false;
     if (d.route == Route::Type) {
-        ok = runWtype(wtypeTypeArgs(d.text));
-        if (!ok && clipboardFallback) {
-            copyToClipboard(d.text);
-            QThread::msleep(150);
-            if (!sameWindow()) return Result::FocusChanged;
-            ok = runWtype(wtypePasteArgs(d.chord));
+        ok = true;
+        for (const QString& piece : chunkForTyping(d.text)) {
+            if (!stillTarget()) return abortToClipboard();
+            if (!runWtype(wtypeTypeArgs(piece))) { ok = false; break; }
         }
-    } else { // Paste
+        if (!ok && clipboardFallback) {
+            // Typing failed outright (nothing guaranteed about what was typed).
+            if (!stillTarget()) return abortToClipboard();
+            copyToClipboard(d.text);
+            return Result::ClipboardOnly;
+        }
+    } else { // Paste (GUI applications only)
+        const ClipboardSnapshot before = takeClipboardSnapshot();
         copyToClipboard(d.text);
         // Let wl-copy's helper claim the selection before the paste chord.
         QThread::msleep(150);
-        if (!sameWindow()) return Result::FocusChanged;
+        if (!stillTarget()) return abortToClipboard();   // the transcript stays on the clipboard
         ok = runWtype(wtypePasteArgs(d.chord));
+        if (ok) {
+            // Give the target time to read the selection, then put back what the
+            // user had copied before (only if nothing else was copied meanwhile).
+            QThread::msleep(500);
+            const bool restored = restoreClipboardIfUnchanged(before, d.text);
+            std::fprintf(stderr, "[DictaPulse] clipboard %s after paste\n", restored ? "restored" : "left as is");
+            std::fflush(stderr);
+        }
     }
     if (!ok) {
         copyToClipboard(d.text);
         return Result::ClipboardOnly;
     }
 
-    if (d.pressEnter && sameWindow()) runWtype(wtypeEnterArgs());
+    if (d.pressEnter) {
+        if (stillTarget()) runWtype(wtypeEnterArgs());
+        else std::fprintf(stderr, "[DictaPulse] focus moved: Enter not sent\n");
+    }
     return Result::Inserted;
 }
 

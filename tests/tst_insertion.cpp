@@ -13,6 +13,8 @@ HyprWindow win(const QString& addr, const QString& cls)
     HyprWindow w;
     w.address = addr;
     w.cls = cls;
+    w.pid = 4242;
+    w.startTime = 999;
     return w;
 }
 
@@ -113,6 +115,41 @@ private slots:
         const Decision d = decide(inputs("hello", "insert", HyprWindow(), win("0xB", "kitty")));
         QCOMPARE(d.route, Route::Clipboard);
         QVERIFY(d.focusChanged);
+    }
+
+    void identityNeedsAddressPidStartTimeAndClass()
+    {
+        const HyprWindow a = win("0xA", "kitty");
+        QVERIFY(sameIdentity(a, a));
+        HyprWindow b = a; b.pid = 4243;
+        QVERIFY(!sameIdentity(a, b));          // address reused by another process
+        b = a; b.startTime = 1000;
+        QVERIFY(!sameIdentity(a, b));          // same pid number, different process
+        b = a; b.cls = "slack";
+        QVERIFY(!sameIdentity(a, b));
+        b = a; b.address = "0xB";
+        QVERIFY(!sameIdentity(a, b));
+    }
+
+    void unknownIdentityComponentsFailClosed()
+    {
+        HyprWindow a = win("0xA", "kitty");
+        HyprWindow noPid = a; noPid.pid = 0;
+        HyprWindow noStart = a; noStart.startTime = 0;
+        QVERIFY(!sameIdentity(noPid, noPid));
+        QVERIFY(!sameIdentity(noStart, noStart));
+        QCOMPARE(decide(inputs("hi", "insert", noPid, noPid)).route, Route::Clipboard);
+        QVERIFY(decide(inputs("hi", "insert", noStart, noStart)).focusChanged);
+    }
+
+    void reusedAddressOfADifferentClientRefusesTyping()
+    {
+        const HyprWindow original = win("0xA", "kitty");
+        HyprWindow impostor = original; impostor.pid = 777; impostor.startTime = 5;
+        const Decision d = decide(inputs("secret", "insert", original, impostor));
+        QCOMPARE(d.route, Route::Clipboard);
+        QVERIFY(d.focusChanged);
+        QVERIFY(!d.pressEnter);
     }
 
     void sameWindowTypes()

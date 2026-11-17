@@ -86,6 +86,26 @@ QVector<HyprMonitor> HyprlandIpc::parseMonitors(const QByteArray& json)
     return out;
 }
 
+quint64 HyprlandIpc::parseStartTime(const QByteArray& line)
+{
+    // The command name is in parentheses and may contain spaces; fields after the
+    // last ')' start at field 3. Start time is field 22, i.e. index 19 from there.
+    const qsizetype close = line.lastIndexOf(')');
+    if (close < 0) return 0;
+    const QList<QByteArray> rest = line.mid(close + 2).split(' ');
+    if (rest.size() < 20) return 0;
+    bool ok = false;
+    const quint64 v = rest[19].toULongLong(&ok);
+    return ok ? v : 0;
+}
+
+quint64 HyprlandIpc::processStartTime(qint64 pid)
+{
+    QFile f(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!f.open(QIODevice::ReadOnly)) return 0;
+    return parseStartTime(f.readAll());
+}
+
 HyprWindow HyprlandIpc::activeWindow()
 {
     HyprWindow w = parseActiveWindow(request("j/activewindow"));
@@ -94,6 +114,7 @@ HyprWindow HyprlandIpc::activeWindow()
     if (w.pid > 0) {
         QFile f(QStringLiteral("/proc/%1/comm").arg(w.pid));
         if (f.open(QIODevice::ReadOnly)) w.comm = QString::fromUtf8(f.readLine()).trimmed().toLower();
+        w.startTime = processStartTime(w.pid);
     }
     return w;
 }

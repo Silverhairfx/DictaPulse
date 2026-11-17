@@ -4,6 +4,7 @@
 
 #include "Settings.h"
 #include "core/hardware/HardwareInfo.h"
+#include "core/OperationTracker.h"
 #include "core/models/ModelManager.h"
 
 #include <QObject>
@@ -12,6 +13,7 @@
 #include <QThread>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QVariant>
 
 namespace dictapulse {
 
@@ -68,6 +70,8 @@ public:
     Q_INVOKABLE void pushToTalkReleased();
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void applyShortcuts();
+    /// Checks the selected model and starts loading it on the worker thread. Never
+    /// blocks: the control socket and the UI keep running while a cold model loads.
     Q_INVOKABLE bool ensureModelLoaded();
     Q_INVOKABLE QString keySequenceFromEvent(int key, int modifiers) const;
     Q_INVOKABLE QString modifierLabel(int modifiers) const;
@@ -94,6 +98,7 @@ private slots:
     void onCaptureLevel(double rms);
     void onSilenceDetected();
     void onCaptureError(const QString& message);
+    void onModelLoadDone(const QString& key, bool ok);
     void onDictationShortcut();
     void onPttPressed() { pushToTalkPressed(); }
     void onPttReleased() { pushToTalkReleased(); }
@@ -105,7 +110,8 @@ private:
     void setState(const QString& newState, const QString& status);
     void setError(const QString& err);
     void runTranscription();
-    void finalizeInjection(const QString& text, const QString& mode, bool fallback);
+    void finalizeInjection(OperationTracker::Id op, const QVariant& target,
+                           const QString& text, const QString& mode, bool fallback);
     QString activeLanguage() const;
     void reloadProfileRules();       // dictionary + voice templates → TextProcessor
     QString resolveOutputMode() const; // per-app rule override or default
@@ -130,7 +136,10 @@ private:
     QString m_detectedLanguage;
     QString m_effectiveOutputMode; // resolved at dictation start (per-app aware)
     QString m_dictationApp;        // focused app captured at dictation start
-    bool m_dictationActive = false;
+    bool m_dictationActive = false;   // the microphone is recording
+    OperationTracker m_ops;           // busy from start until the text is inserted or dropped
+    QVariant m_target;                // destination captured when the current dictation started
+    QString m_loadedKey;              // model path + backend of the loaded (or loading) model
     bool m_pttHeld = false;       // started by a hold-to-talk press, ends on release
     QElapsedTimer m_pttTimer;
 };

@@ -207,7 +207,7 @@ ScrollView {
         SectionCard {
             visible: pageRoot.provider === "remote"
             title: qsTr("Remote API")
-            subtitle: qsTr("Best quality. Your transcript and prompt are sent to the provider. The API key is stored in your system keyring (KWallet), never in plain text.")
+            subtitle: qsTr("Best quality. Your transcript and prompt are sent to the provider. The API key is stored in your system keyring, never in plain text.")
 
             SettingRow {
                 label: qsTr("Provider")
@@ -256,8 +256,13 @@ ScrollView {
             }
             SettingRow {
                 label: qsTr("API key")
-                hint: pageRoot.keyPresent ? qsTr("A key is saved for %1").arg(appSettings.cleanupRemoteProvider)
-                                          : qsTr("No key saved for %1").arg(appSettings.cleanupRemoteProvider)
+                hint: !secrets.persistent
+                          ? (pageRoot.keyPresent
+                                ? qsTr("Session only for %1: NOT saved, you will need to enter it again after a restart. ").arg(appSettings.cleanupRemoteProvider)
+                                : qsTr("No secure key storage available: a key can only be used until DictaPulse quits. "))
+                            + secrets.lastError
+                          : (pageRoot.keyPresent ? qsTr("A key is saved for %1").arg(appSettings.cleanupRemoteProvider)
+                                                 : qsTr("No key saved for %1").arg(appSettings.cleanupRemoteProvider))
                 RowLayout {
                     spacing: Theme.padSm
                     ClayTextField {
@@ -267,7 +272,7 @@ ScrollView {
                         placeholderText: pageRoot.keyPresent ? "••••••••••••" : qsTr("Paste API key")
                     }
                     ClayButton {
-                        text: qsTr("Save")
+                        text: secrets.persistent ? qsTr("Save") : qsTr("Use for this session")
                         enabled: keyField.text.length > 0
                         onClicked: {
                             secrets.setKey(appSettings.cleanupRemoteProvider, keyField.text)

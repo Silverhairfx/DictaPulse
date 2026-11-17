@@ -129,20 +129,22 @@ bool LinuxAdapter::registerCancelShortcut(const QString& sequence)
     return m_control != nullptr;
 }
 
-void LinuxAdapter::captureTarget()
+QVariant LinuxAdapter::captureTarget()
 {
-    m_target = m_activeWindow ? m_activeWindow->activeWindow() : HyprWindow();
-    std::fprintf(stderr, "[DictaPulse] captured target address=%s class='%s'\n",
-                 qUtf8Printable(m_target.address), qUtf8Printable(m_target.cls));
+    const HyprWindow w = m_activeWindow ? m_activeWindow->activeWindow() : HyprWindow();
+    std::fprintf(stderr, "[DictaPulse] captured target address=%s class='%s' pid=%lld\n",
+                 qUtf8Printable(w.address), qUtf8Printable(w.cls), static_cast<long long>(w.pid));
     std::fflush(stderr);
+    return QVariant::fromValue(w);
 }
 
 PlatformAdapter::InjectResult LinuxAdapter::injectText(const QString& text,
                                                        const QString& mode,
-                                                       bool clipboardFallback)
+                                                       bool clipboardFallback,
+                                                       const QVariant& targetVar)
 {
     InsertTarget target;
-    target.window = m_target;
+    target.window = targetVar.value<HyprWindow>();
     target.pressEnter = m_pressEnter;
     switch (m_injector->inject(text, mode, clipboardFallback, target)) {
     case TextInjector::Result::Inserted: return InjectResult::Inserted;

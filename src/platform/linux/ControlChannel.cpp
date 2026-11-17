@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QStandardPaths>
@@ -34,9 +35,11 @@ ControlChannel::ControlChannel(QObject* parent)
 
 QString ControlChannel::socketPath()
 {
-    // Override for running a second, isolated instance (automated tests).
+#ifdef DICTAPULSE_TEST_HOOKS
+    // Test builds only: run a second, isolated instance.
     const QString override = qEnvironmentVariable("DICTAPULSE_CONTROL_SOCKET");
     if (!override.isEmpty()) return override;
+#endif
     QString dir = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (dir.isEmpty()) dir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
     return dir + QStringLiteral("/dictapulse/control.sock");
@@ -60,15 +63,52 @@ bool ControlChannel::send(const QString& command, QString* reply, int timeoutMs)
     return line.startsWith("ok");
 }
 
-bool ControlChannel::listen()
+namespace {
+QLockFile*& lockHandle()
 {
-    // A live instance answers "ping"; anything else is a stale socket file.
-    if (send(QStringLiteral("ping"), nullptr, 300)) return false;
+    static QLockFile* g = nullptr;
+    return g;
+}
+QString lockPath()
+{
+    return QFileInfo(ControlChannel::socketPath()).absolutePath() + QStringLiteral("/instance.lock");
+}
+} // namespace
 
-    const QString path = socketPath();
+bool ControlChannel::acquireInstanceLock()
+{
+    if (lockHandle()) return true;
+    const QString path = lockPath();
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile::setPermissions(QFileInfo(path).absolutePath(),
                           QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    auto* lock = new QLockFile(path);
+    lock->setStaleLockTime(0);   // only a dead holder makes a lock stale, never age
+    if (!lock->tryLock(0)) {
+        delete lock;
+        return false;
+    }
+    lockHandle() = lock;
+    return true;
+}
+
+bool ControlChannel::holdsInstanceLock()
+{
+    return lockHandle() != nullptr;
+}
+
+void ControlChannel::releaseInstanceLock()
+{
+    delete lockHandle();
+    lockHandle() = nullptr;
+}
+
+bool ControlChannel::listen()
+{
+    if (!holdsInstanceLock()) return false;
+
+    const QString path = socketPath();
+    // We own the instance, so whatever file is there is ours to replace.
     QLocalServer::removeServer(path);
 
     m_server = new QLocalServer(this);

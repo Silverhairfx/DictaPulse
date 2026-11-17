@@ -23,11 +23,14 @@ int pickInputDevice(const QVector<InputCandidate>& devices,
                     const QString& explicitId,
                     const QStringList& preferredPatterns)
 {
+    // An explicit id is the only way to record from a monitor source.
     if (!explicitId.isEmpty()) {
         for (int i = 0; i < devices.size(); ++i) {
             if (devices[i].id == explicitId.toUtf8()) return i;
         }
     }
+    // Every automatic phase skips monitors: recording desktop output instead of
+    // a microphone would be silently wrong.
     for (const QString& pattern : preferredPatterns) {
         for (int i = 0; i < devices.size(); ++i) {
             if (isMonitor(devices[i])) continue;
@@ -38,9 +41,12 @@ int pickInputDevice(const QVector<InputCandidate>& devices,
         }
     }
     for (int i = 0; i < devices.size(); ++i) {
-        if (devices[i].isDefault) return i;
+        if (devices[i].isDefault && !isMonitor(devices[i])) return i;
     }
-    return devices.isEmpty() ? -1 : 0;
+    for (int i = 0; i < devices.size(); ++i) {
+        if (!isMonitor(devices[i])) return i;
+    }
+    return -1;
 }
 
 } // namespace dictapulse

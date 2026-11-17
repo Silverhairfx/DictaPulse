@@ -22,6 +22,9 @@ endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ---- Options ----
+# Test hooks (DICTAPULSE_TEST_AUDIO, DICTAPULSE_CONTROL_SOCKET) exist only in builds
+# configured with this option; release builds never contain them.
+option(DICTAPULSE_ENABLE_TEST_HOOKS "Compile test-only hooks (never for release builds)" OFF)
 option(DICTAPULSE_ENABLE_CUDA   "Build whisper.cpp with CUDA acceleration"   OFF)
 option(DICTAPULSE_ENABLE_HIP    "Build whisper.cpp with ROCm/HIP acceleration" OFF)
 

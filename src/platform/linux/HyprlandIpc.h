@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMetaType>
 #include <QString>
 #include <QVector>
 
@@ -15,6 +16,7 @@ struct HyprWindow {
     QString title;
     qint64 pid = 0;
     QString comm;     // process name from /proc/<pid>/comm, lowercased (activeWindow() only)
+    quint64 startTime = 0;  // process start time (clock ticks since boot, /proc/<pid>/stat field 22)
     int monitor = -1;
 
     bool valid() const { return !address.isEmpty(); }
@@ -45,6 +47,9 @@ public:
     static QByteArray request(const QByteArray& command, int timeoutMs = 400);
 
     static HyprWindow activeWindow();
+    static quint64 processStartTime(qint64 pid);
+    /// Parses the start time out of the contents of /proc/<pid>/stat (testable).
+    static quint64 parseStartTime(const QByteArray& statLine);
     static QVector<HyprMonitor> monitors();
     /// Name of the monitor that currently has focus, or empty.
     static QString focusedMonitorName();
@@ -55,3 +60,5 @@ public:
 };
 
 } // namespace dictapulse
+
+Q_DECLARE_METATYPE(dictapulse::HyprWindow)

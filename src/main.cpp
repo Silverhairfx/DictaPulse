@@ -29,6 +29,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QThread>
 #include <QWindow>
 
 #include <cstdio>
@@ -144,13 +145,18 @@ int main(int argc, char* argv[])
         }
     }
 
-    // Single instance: a second launch (autostart, launcher click) just raises the first.
-    {
+    // Single instance: the first process to take the lock owns the app. A second
+    // launch (autostart, launcher click) asks it to show itself and exits; it never
+    // takes over a socket, however slow the first instance is to answer.
+    if (!dictapulse::ControlChannel::acquireInstanceLock()) {
         const bool background = argc >= 2 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--background");
-        if (dictapulse::ControlChannel::send(QStringLiteral("ping"), nullptr, 300)) {
-            if (!background) dictapulse::ControlChannel::send(QStringLiteral("show"), nullptr, 600);
-            return 0;
+        if (!background) {
+            for (int i = 0; i < 20; ++i) { // the owner may still be starting up
+                if (dictapulse::ControlChannel::send(QStringLiteral("show"), nullptr, 500)) break;
+                QThread::msleep(250);
+            }
         }
+        return 0;
     }
 
     // qInfo() is suppressed by default in release; we use it for the
