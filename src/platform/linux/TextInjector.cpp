@@ -19,6 +19,8 @@
 #include <QStandardPaths>
 #include <QThread>
 
+#include <memory>
+
 #include <cstdio>
 
 namespace dictapulse {
@@ -57,10 +59,15 @@ TextInjector::TextInjector(QObject* parent)
 void TextInjector::copyToClipboard(const QString& text)
 {
     // Set Qt's clipboard for in-app use and X11 fallback.
-    QClipboard* cb = QGuiApplication::clipboard();
-    auto* mime = new QMimeData;
-    mime->setText(text);
-    cb->setMimeData(mime, QClipboard::Clipboard);
+    // On Hyprland the selection is owned by wl-copy only. If this process owned it
+    // too, any wl-paste we run while blocked in injection would wait for us to
+    // serve the data and time out.
+    if (!m_hypr) {
+        QClipboard* cb = QGuiApplication::clipboard();
+        auto* mime = new QMimeData;
+        mime->setText(text);
+        cb->setMimeData(mime, QClipboard::Clipboard);
+    }
 
     // Prefer Klipper's own setter when it's running. Klipper is KDE's clipboard
     // manager and will otherwise *revert* the clipboard to its last history item
@@ -88,7 +95,12 @@ void TextInjector::copyToClipboard(const QString& text)
         if (p->waitForStarted(1500)) {
             p->write(text.toUtf8());
             p->closeWriteChannel();
-            QObject::connect(p, &QProcess::finished, p, &QObject::deleteLater);
+            // This thread runs no event loop while inserting, so push the bytes out
+            // now and wait for wl-copy to take the selection (it forks its server
+            // and exits). Otherwise the clipboard is only set after we return.
+            p->waitForBytesWritten(2000);
+            p->waitForFinished(2000);
+            p->deleteLater();
             std::fprintf(stderr, "[DictaPulse] wl-copy(clipboard): %lld bytes handed off\n",
                          static_cast<long long>(text.toUtf8().size()));
             std::fflush(stderr);
@@ -161,6 +173,58 @@ bool TextInjector::runWtype(const QStringList& args)
     return rc == 0;
 }
 
+TextInjector::TypeOutcome TextInjector::typeGuarded(const QStringList& pieces,
+                                                    const std::function<bool()>& stillTarget,
+                                                    const std::function<bool()>& focusEventSeen)
+{
+    auto startOne = []() {
+        auto* p = new QProcess;
+        p->setProcessChannelMode(QProcess::MergedChannels);
+        p->start(QStringLiteral("wtype"), { QStringLiteral("-") });
+        return p;
+    };
+    QProcess* next = startOne();
+    for (qsizetype i = 0; i < pieces.size(); ++i) {
+        std::unique_ptr<QProcess> cur(next);
+        next = nullptr;
+        if (!cur->waitForStarted(1500)) return TypeOutcome::Failed;
+        if (i == 0) QThread::msleep(25);   // let the first process reach its stdin read
+        if (!stillTarget()) {
+            cur->kill();
+            cur->waitForFinished(500);
+            return TypeOutcome::Aborted;
+        }
+        cur->write(pieces[i].toUtf8());
+        cur->closeWriteChannel();
+        cur->waitForBytesWritten(1000);
+        if (i + 1 < pieces.size()) next = startOne();   // warms up while this piece is typed
+        // While the piece is typed, keep watching the event stream and cut it short
+        // the moment focus moves.
+        bool finished = false;
+        for (int waited = 0; waited < 15000; waited += 2) {
+            if (cur->waitForFinished(1)) { finished = true; break; }
+            if (focusEventSeen()) {
+                cur->kill();
+                cur->waitForFinished(500);
+                delete next;
+                return TypeOutcome::Aborted;
+            }
+        }
+        if (!finished) {
+            cur->kill();
+            delete next;
+            return TypeOutcome::Failed;
+        }
+        if (cur->exitStatus() != QProcess::NormalExit || cur->exitCode() != 0) {
+            std::fprintf(stderr, "[DictaPulse] wtype exit=%d output='%s'\n", cur->exitCode(), cur->readAll().constData());
+            std::fflush(stderr);
+            delete next;
+            return TypeOutcome::Failed;
+        }
+    }
+    return TypeOutcome::Done;
+}
+
 TextInjector::Result TextInjector::injectHyprland(const QString& text, const QString& mode,
                                                   bool clipboardFallback, const InsertTarget& target)
 {
@@ -212,11 +276,10 @@ TextInjector::Result TextInjector::injectHyprland(const QString& text, const QSt
 
     bool ok = false;
     if (d.route == Route::Type) {
-        ok = true;
-        for (const QString& piece : chunkForTyping(d.text)) {
-            if (!stillTarget()) return abortToClipboard();
-            if (!runWtype(wtypeTypeArgs(piece))) { ok = false; break; }
-        }
+        const TypeOutcome outcome = typeGuarded(chunkForTyping(d.text), stillTarget,
+                                                   [&]() { return !watching || watcher.moved(target.window.address); });
+        if (outcome == TypeOutcome::Aborted) return abortToClipboard();
+        ok = outcome == TypeOutcome::Done;
         if (!ok && clipboardFallback) {
             // Typing failed outright (nothing guaranteed about what was typed).
             if (!stillTarget()) return abortToClipboard();

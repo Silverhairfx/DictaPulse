@@ -8,6 +8,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 namespace dictapulse {
 
 /// Where the text is meant to go (Hyprland): the window focused when dictation
@@ -45,6 +47,14 @@ private:
     Result injectHyprland(const QString& text, const QString& mode, bool clipboardFallback,
                           const InsertTarget& target);
     bool runWtype(const QStringList& args);
+    enum class TypeOutcome { Done, Aborted, Failed };
+    /// Types the pieces one after another. A wtype process per piece is started
+    /// early (it parks on stdin) so that, once `stillTarget()` has approved the
+    /// destination, the text reaches the compositor within about a millisecond
+    /// instead of after a process start. `stillTarget` runs before every piece;
+    /// `focusEventSeen` is polled while a piece is being typed and kills it on a focus event.
+    TypeOutcome typeGuarded(const QStringList& pieces, const std::function<bool()>& stillTarget,
+                            const std::function<bool()>& focusEventSeen);
     bool typeViaWtype(const QString& text);
     bool typeViaXdotool(const QString& text);
     bool typeViaYdotool(const QString& text);

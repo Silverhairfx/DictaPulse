@@ -5,6 +5,8 @@
 #include <QProcess>
 #include <QStandardPaths>
 
+#include <cstdio>
+
 namespace dictapulse {
 
 namespace {
@@ -23,6 +25,9 @@ QByteArray run(const QString& exe, const QStringList& args, bool* ok, int timeou
         return {};
     }
     if (ok) *ok = p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    if (!(p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0))
+        std::fprintf(stderr, "[DictaPulse] %s exited %d: %s\n", qUtf8Printable(exe), p.exitCode(),
+                     p.readAllStandardError().left(120).constData());
     return p.readAllStandardOutput();
 }
 } // namespace
@@ -72,10 +77,16 @@ ClipboardSnapshot takeClipboardSnapshot()
 
 bool restoreClipboardIfUnchanged(const ClipboardSnapshot& snap, const QString& transcript)
 {
-    if (!snap.taken || !have("wl-copy") || !have("wl-paste")) return false;
+    if (!snap.taken || !have("wl-copy") || !have("wl-paste")) {
+        std::fprintf(stderr, "[DictaPulse] clipboard restore skipped: no snapshot (taken=%d)\n", snap.taken);
+        return false;
+    }
     bool ok = false;
     const QByteArray now = run(QStringLiteral("wl-paste"), { QStringLiteral("--no-newline") }, &ok);
-    if (!ok || QString::fromUtf8(now) != transcript) return false;   // the user copied something else
+    if (!ok || QString::fromUtf8(now) != transcript) {
+        std::fprintf(stderr, "[DictaPulse] clipboard restore skipped: clipboard changed (ok=%d now=[%s])\n", ok, now.left(40).constData());   // the user copied something else
+        return false;
+    }
     if (snap.wasEmpty) {
         run(QStringLiteral("wl-copy"), { QStringLiteral("--clear") }, &ok);
         return ok;
@@ -85,6 +96,7 @@ bool restoreClipboardIfUnchanged(const ClipboardSnapshot& snap, const QString& t
     if (!p.waitForStarted(1000)) return false;
     p.write(snap.data);
     p.closeWriteChannel();
+    p.waitForBytesWritten(2000);                // flush now: this thread runs no event loop
     const bool done = p.waitForFinished(2000);   // wl-copy forks its server and exits
     return done && p.exitCode() == 0;
 }

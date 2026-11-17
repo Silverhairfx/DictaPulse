@@ -16,7 +16,7 @@ namespace dictapulse {
 /// surrogate pair or between a base character and its combining marks, and
 /// preferring to end a piece after a space. Each piece is typed separately so
 /// that focus can be re-checked between pieces.
-QStringList chunkForTyping(const QString& text, int maxCodePoints = 6);
+QStringList chunkForTyping(const QString& text, int maxCodePoints = 2);
 
 /// True when one line from Hyprland's event socket (`.socket2.sock`) means the
 /// destination window may no longer be the one that receives keystrokes:
